@@ -292,7 +292,7 @@ jobs:
           Set-Content -Path icon.rc -Value '1 ICON "icon.ico"' -Encoding ascii
 
           windres icon.rc -O coff -o icon.o
-          gcc -Os -s -static -mwindows -ffunction-sections -fdata-sections -Wl,--gc-sections launcher.c icon.o -o "$env:ROOT/Beautiful-Wife-18.exe" -lws2_32 -lshell32
+          gcc -Os -s -static -mwindows -ffunction-sections -fdata-sections "-Wl,--gc-sections" launcher.c icon.o -o "$env:ROOT/Beautiful-Wife-18.exe" -lws2_32 -lshell32
           Write-Host "launcher size: $((Get-Item "$env:ROOT/Beautiful-Wife-18.exe").Length) bytes"
 
       - name: Add Linux launcher

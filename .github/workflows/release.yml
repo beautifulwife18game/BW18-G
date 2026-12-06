@@ -1,4 +1,4 @@
-name: Build Beautiful Wife 8.0 Windows PC
+name: Build Beautiful Wife 8.0.1 small EXE
 
 on:
   workflow_dispatch:
@@ -8,16 +8,24 @@ jobs:
     runs-on: windows-latest
 
     steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
       - name: Install Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
+      - name: Install Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
       - name: Download original game ZIP
         shell: pwsh
         run: |
           python -m pip install gdown
-          python -m gdown "https://drive.google.com/uc?id=1MXS8NlMRMsDpJE_S3K1wUVMeTa3CFAbj" -O game.zip
+          python -m gdown "https://drive.google.com/file/d/1uB4l_TCtW1o_wqBsaKNGg2rY64h9Gw3i/view?usp=drivesdk" -O game.zip
 
       - name: Extract original game
         shell: pwsh
@@ -28,59 +36,92 @@ jobs:
           New-Item -ItemType Directory -Force app | Out-Null
           Copy-Item "$($index.Directory.FullName)\*" app -Recurse -Force
 
-      - name: Prepare Electron
+      - name: Create Tauri project
         shell: pwsh
         run: |
-          Set-Location app
-          npm init -y
-          npm install --save-dev electron electron-builder
+          New-Item -ItemType Directory -Force src-tauri/src | Out-Null
+
+          $cargo = @'
+          [package]
+          name = "beautiful-wife"
+          version = "8.0.1"
+          edition = "2021"
+
+          [build-dependencies]
+          tauri-build = { version = "2", features = [] }
+
+          [dependencies]
+          tauri = { version = "2", features = [] }
+
+          [profile.release]
+          opt-level = "s"
+          lto = true
+          strip = true
+          codegen-units = 1
+          panic = "abort"
+          '@
+          Set-Content src-tauri/Cargo.toml $cargo -Encoding utf8
+
+          Set-Content src-tauri/build.rs 'fn main() { tauri_build::build() }' -Encoding utf8
 
           $main = @'
-          const { app, BrowserWindow } = require('electron');
-          const path = require('path');
-
-          function createWindow() {
-            const win = new BrowserWindow({
-              width: 1280,
-              height: 800,
-              minWidth: 900,
-              minHeight: 600,
-              autoHideMenuBar: true,
-              webPreferences: {
-                contextIsolation: true,
-                nodeIntegration: false
-              }
-            });
-            win.loadFile(path.join(__dirname, 'index.html'));
+          #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+          fn main() {
+              tauri::Builder::default()
+                  .run(tauri::generate_context!())
+                  .expect("error while running app");
           }
-
-          app.whenReady().then(createWindow);
-
-          app.on('window-all-closed', () => {
-            if (process.platform !== 'darwin') app.quit();
-          });
           '@
+          Set-Content src-tauri/src/main.rs $main -Encoding utf8
 
-          Set-Content -Path main.cjs -Value $main -Encoding utf8
+          $conf = @'
+          {
+            "productName": "Beautiful Wife 18+ Version 8.0.1",
+            "version": "8.0.1",
+            "identifier": "com.beautifulwife.story",
+            "build": { "frontendDist": "../app" },
+            "app": {
+              "windows": [
+                {
+                  "title": "Beautiful Wife 18+ Version 8.0.1",
+                  "width": 1280,
+                  "height": 800,
+                  "minWidth": 900,
+                  "minHeight": 600
+                }
+              ],
+              "security": { "csp": null }
+            },
+            "bundle": {
+              "active": true,
+              "targets": ["nsis"],
+              "icon": ["icons/icon.ico"]
+            }
+          }
+          '@
+          Set-Content src-tauri/tauri.conf.json $conf -Encoding utf8
 
-          npm pkg set main=main.cjs
-          npm pkg set version=8.0.0
-          npm pkg set "build.appId=com.beautifulwife.story"
-          npm pkg set "build.productName=Beautiful Wife 18+ Version 8.0"
-          npm pkg set "build.directories.output=release"
-          npm pkg set "build.win.target[0].target=nsis"
-          npm pkg set "build.win.target[0].arch[0]=x64"
-          npm pkg set "build.nsis.oneClick=false"
-          npm pkg set "build.nsis.allowToChangeInstallationDirectory=true"
-          npm pkg set "build.files[0]=**/*"
+      - name: Generate app icons from logo
+        shell: pwsh
+        run: |
+          if (-not (Test-Path icon.png)) { throw "icon.png not found in repo root" }
+          npx --yes @tauri-apps/cli icon icon.png -o src-tauri/icons
 
-      - name: Build Windows Installer
-        working-directory: app
-        run: npx electron-builder --win nsis --x64
+      - name: Build small EXE
+        shell: pwsh
+        run: npx --yes @tauri-apps/cli build --bundles nsis
 
-      - name: Upload Windows Installer
+      - name: Collect outputs
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item src-tauri/target/release/beautiful-wife.exe "out/Beautiful-Wife-18-8.0.1-Portable.exe"
+          Copy-Item src-tauri/target/release/bundle/nsis/*.exe out/
+
+      - name: Upload
         uses: actions/upload-artifact@v4
         with:
-          name: Beautiful-Wife-18-Version-8.0-Installer-x64
-          path: app/release/*.exe
+          name: Beautiful-Wife-18-Version-8.0.1-Small
+          path: out/*.exe
           if-no-files-found: error
+          

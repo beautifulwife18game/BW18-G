@@ -1,7 +1,10 @@
-name: Build Beautiful Wife 8.0.1 small EXE
+name: Build Beautiful Wife 8.0.1 Folder + Launcher with Local Server
 
 on:
   workflow_dispatch:
+
+env:
+  ROOT: Beautiful-Wife-18-Version-8.0.1
 
 jobs:
   build:
@@ -16,112 +19,292 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Install Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-
       - name: Download original game ZIP
         shell: pwsh
         run: |
           python -m pip install gdown
           python -m gdown "https://drive.google.com/file/d/1uB4l_TCtW1o_wqBsaKNGg2rY64h9Gw3i/view?usp=drivesdk" -O game.zip
 
-      - name: Extract original game
+      - name: Extract game into game folder
         shell: pwsh
         run: |
           Expand-Archive game.zip -DestinationPath extracted -Force
           $index = Get-ChildItem extracted -Filter index.html -Recurse | Select-Object -First 1
           if (-not $index) { throw "index.html not found" }
-          New-Item -ItemType Directory -Force app | Out-Null
-          Copy-Item "$($index.Directory.FullName)\*" app -Recurse -Force
+          New-Item -ItemType Directory -Force "$env:ROOT/game" | Out-Null
+          Copy-Item "$($index.Directory.FullName)\*" "$env:ROOT/game" -Recurse -Force
 
-      - name: Create Tauri project
+      - name: Add start.html (fallback) and version info
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force src-tauri/src | Out-Null
-
-          $cargo = @'
-          [package]
-          name = "beautiful-wife"
-          version = "8.0.1"
-          edition = "2021"
-
-          [build-dependencies]
-          tauri-build = { version = "2", features = [] }
-
-          [dependencies]
-          tauri = { version = "2", features = [] }
-
-          [profile.release]
-          opt-level = "s"
-          lto = true
-          strip = true
-          codegen-units = 1
-          panic = "abort"
+          $start = @'
+          <!DOCTYPE html>
+          <html lang="en">
+          <head>
+            <meta charset="utf-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <title>Beautiful Wife 18+ Version 8.0.1</title>
+            <meta http-equiv="refresh" content="0; url=index.html">
+          </head>
+          <body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#111;color:#fff;font-family:Arial,sans-serif;text-align:center">
+            <p>Loading...<br>If nothing happens, <a style="color:#ff4f8b" href="index.html">click here</a>.</p>
+            <script>window.location.replace("index.html");</script>
+          </body>
+          </html>
           '@
-          Set-Content src-tauri/Cargo.toml $cargo -Encoding utf8
+          Set-Content -Path "$env:ROOT/game/start.html" -Value $start -Encoding utf8
+          Set-Content -Path "$env:ROOT/VERSION.txt" -Value "Beautiful Wife 18+ Version 8.0.1" -Encoding utf8
 
-          Set-Content src-tauri/build.rs 'fn main() { tauri_build::build() }' -Encoding utf8
-
-          $main = @'
-          #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-          fn main() {
-              tauri::Builder::default()
-                  .run(tauri::generate_context!())
-                  .expect("error while running app");
+      - name: Add save export/import
+        shell: pwsh
+        run: |
+          if (-not (Test-Path save_transfer.js)) { throw "save_transfer.js not found in repo root" }
+          Copy-Item save_transfer.js "$env:ROOT/game/js/save_transfer.js"
+          $p = "$env:ROOT/game/index.html"
+          $h = Get-Content $p -Raw
+          if ($h -notmatch 'save_transfer.js') {
+            $h = $h -replace '</body>', '<script src="js/save_transfer.js"></script></body>'
+            Set-Content $p $h -Encoding utf8
           }
-          '@
-          Set-Content src-tauri/src/main.rs $main -Encoding utf8
 
-          $conf = @'
-          {
-            "productName": "Beautiful Wife 18+ Version 8.0.1",
-            "version": "8.0.1",
-            "identifier": "com.beautifulwife.story",
-            "build": { "frontendDist": "../app" },
-            "app": {
-              "windows": [
-                {
-                  "title": "Beautiful Wife 18+ Version 8.0.1",
-                  "width": 1280,
-                  "height": 800,
-                  "minWidth": 900,
-                  "minHeight": 600
-                }
-              ],
-              "security": { "csp": null }
-            },
-            "bundle": {
-              "active": true,
-              "targets": ["nsis"],
-              "icon": ["icons/icon.ico"]
-            }
-          }
-          '@
-          Set-Content src-tauri/tauri.conf.json $conf -Encoding utf8
-
-      - name: Generate app icons from logo
+      - name: Make icon from logo (128x128)
         shell: pwsh
         run: |
           if (-not (Test-Path ic_launcher.png)) { throw "ic_launcher.png not found in repo root" }
-          npx --yes @tauri-apps/cli icon ic_launcher.png -o src-tauri/icons
+          Add-Type -AssemblyName System.Drawing
+          $size = 128
+          $src = [System.Drawing.Image]::FromFile((Resolve-Path ic_launcher.png).Path)
+          $bmp = New-Object System.Drawing.Bitmap $size, $size
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.InterpolationMode = 'HighQualityBicubic'
+          $g.DrawImage($src, 0, 0, $size, $size)
+          $ms = New-Object System.IO.MemoryStream
+          $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+          $png = $ms.ToArray()
+          $out = New-Object System.IO.MemoryStream
+          $w = New-Object System.IO.BinaryWriter $out
+          $w.Write([uint16]0); $w.Write([uint16]1); $w.Write([uint16]1)
+          $w.Write([byte]$size); $w.Write([byte]$size); $w.Write([byte]0); $w.Write([byte]0)
+          $w.Write([uint16]1); $w.Write([uint16]32)
+          $w.Write([uint32]$png.Length); $w.Write([uint32]22)
+          $w.Write($png)
+          [IO.File]::WriteAllBytes("$PWD\icon.ico", $out.ToArray())
+          Write-Host "icon.ico size: $((Get-Item icon.ico).Length) bytes"
 
-      - name: Build small EXE
+      - name: Build launcher exe with tiny local server
         shell: pwsh
-        run: npx --yes @tauri-apps/cli build --bundles nsis
+        run: |
+          $c = @'
+          #include <winsock2.h>
+          #include <windows.h>
+          #include <shellapi.h>
+          #include <string.h>
 
-      - name: Collect outputs
+          #define PORT 48123
+          #define URL "http://127.0.0.1:48123/"
+          #define IDLE_EXIT_SECONDS (4 * 60 * 60)
+
+          static char root[MAX_PATH];
+          static volatile DWORD lastActive;
+
+          static int hx(char c) {
+              if (c >= '0' && c <= '9') return c - '0';
+              if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+              if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+              return -1;
+          }
+
+          static int sendall(SOCKET s, const char *b, int n) {
+              while (n > 0) {
+                  int k = send(s, b, n, 0);
+                  if (k <= 0) return 0;
+                  b += k;
+                  n -= k;
+              }
+              return 1;
+          }
+
+          static const char *mime(const char *p) {
+              static const char *t[][2] = {
+                  {"html", "text/html; charset=utf-8"}, {"htm", "text/html; charset=utf-8"},
+                  {"js", "text/javascript; charset=utf-8"}, {"mjs", "text/javascript; charset=utf-8"},
+                  {"css", "text/css; charset=utf-8"}, {"json", "application/json"},
+                  {"txt", "text/plain; charset=utf-8"}, {"xml", "application/xml"},
+                  {"png", "image/png"}, {"jpg", "image/jpeg"}, {"jpeg", "image/jpeg"},
+                  {"gif", "image/gif"}, {"webp", "image/webp"}, {"svg", "image/svg+xml"},
+                  {"ico", "image/x-icon"}, {"mp3", "audio/mpeg"}, {"ogg", "audio/ogg"},
+                  {"wav", "audio/wav"}, {"m4a", "audio/mp4"}, {"mp4", "video/mp4"},
+                  {"webm", "video/webm"}, {"woff", "font/woff"}, {"woff2", "font/woff2"},
+                  {"ttf", "font/ttf"}, {"otf", "font/otf"}, {"wasm", "application/wasm"}
+              };
+              const char *e = p + lstrlenA(p);
+              while (e > p && *e != '.') e--;
+              if (*e != '.') return "application/octet-stream";
+              e++;
+              for (unsigned i = 0; i < sizeof(t) / sizeof(t[0]); i++)
+                  if (lstrcmpiA(e, t[i][0]) == 0) return t[i][1];
+              return "application/octet-stream";
+          }
+
+          static DWORD WINAPI handle(LPVOID arg) {
+              SOCKET c = (SOCKET)arg;
+              char req[4096], url[1024], full[MAX_PATH + 1100], hdr[768];
+              static const char nf[] = "HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nConnection: close\r\n\r\nNot found";
+              static const char bad[] = "HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+              DWORD to = 5000;
+              setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, (const char *)&to, sizeof(to));
+              int n = recv(c, req, sizeof(req) - 1, 0);
+              if (n <= 0) { closesocket(c); return 0; }
+              req[n] = 0;
+              lastActive = GetTickCount();
+              if (strncmp(req, "GET ", 4) != 0) {
+                  sendall(c, bad, (int)sizeof(bad) - 1);
+                  closesocket(c);
+                  return 0;
+              }
+              int i = 4, j = 0;
+              while (req[i] && req[i] != ' ' && req[i] != '?' && req[i] != '#' && j < 1000) {
+                  char ch = req[i];
+                  if (ch == '%' && hx(req[i + 1]) >= 0 && hx(req[i + 2]) >= 0) {
+                      ch = (char)(hx(req[i + 1]) * 16 + hx(req[i + 2]));
+                      i += 2;
+                  }
+                  if (ch == '/') ch = '\\';
+                  url[j++] = ch;
+                  i++;
+              }
+              url[j] = 0;
+              if (strstr(url, "..") || strchr(url, ':') || j == 0) {
+                  sendall(c, nf, (int)sizeof(nf) - 1);
+                  closesocket(c);
+                  return 0;
+              }
+              if (url[j - 1] == '\\') lstrcatA(url, "index.html");
+              lstrcpyA(full, root);
+              lstrcatA(full, url);
+
+              HANDLE f = CreateFileA(full, GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
+              if (f == INVALID_HANDLE_VALUE) {
+                  sendall(c, nf, (int)sizeof(nf) - 1);
+                  closesocket(c);
+                  return 0;
+              }
+              unsigned long total = GetFileSize(f, 0);
+              unsigned long start = 0, end = total ? total - 1 : 0;
+              int part = 0;
+              char *r = strstr(req, "Range: bytes=");
+              if (r && total > 0) {
+                  r += 13;
+                  unsigned long a = 0, b = 0;
+                  int hasa = 0, hasb = 0;
+                  while (*r >= '0' && *r <= '9') { a = a * 10 + (*r - '0'); r++; hasa = 1; }
+                  if (*r == '-') {
+                      r++;
+                      while (*r >= '0' && *r <= '9') { b = b * 10 + (*r - '0'); r++; hasb = 1; }
+                  }
+                  if (hasa) {
+                      start = a;
+                      if (hasb && b < end) end = b;
+                      part = 1;
+                  } else if (hasb) {
+                      start = b < total ? total - b : 0;
+                      part = 1;
+                  }
+                  if (part && start >= total) {
+                      wsprintfA(hdr, "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */%lu\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", total);
+                      sendall(c, hdr, lstrlenA(hdr));
+                      CloseHandle(f);
+                      closesocket(c);
+                      return 0;
+                  }
+              }
+              unsigned long len = total ? (end - start + 1) : 0;
+              if (part)
+                  wsprintfA(hdr, "HTTP/1.1 206 Partial Content\r\nContent-Type: %s\r\nContent-Length: %lu\r\nContent-Range: bytes %lu-%lu/%lu\r\nAccept-Ranges: bytes\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n", mime(full), len, start, end, total);
+              else
+                  wsprintfA(hdr, "HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: %lu\r\nAccept-Ranges: bytes\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n", mime(full), len);
+              if (sendall(c, hdr, lstrlenA(hdr)) && len > 0) {
+                  static const DWORD BUF = 65536;
+                  char *buf = (char *)HeapAlloc(GetProcessHeap(), 0, BUF);
+                  if (buf) {
+                      SetFilePointer(f, (LONG)start, 0, FILE_BEGIN);
+                      unsigned long left = len;
+                      while (left > 0) {
+                          DWORD want = left > BUF ? BUF : left, got = 0;
+                          if (!ReadFile(f, buf, want, &got, 0) || got == 0) break;
+                          if (!sendall(c, buf, (int)got)) break;
+                          left -= got;
+                      }
+                      HeapFree(GetProcessHeap(), 0, buf);
+                  }
+              }
+              CloseHandle(f);
+              closesocket(c);
+              return 0;
+          }
+
+          int WINAPI WinMain(HINSTANCE h, HINSTANCE p, LPSTR cmd, int show) {
+              int i;
+              GetModuleFileNameA(0, root, MAX_PATH);
+              i = lstrlenA(root);
+              while (i > 0 && root[i - 1] != '\\') i--;
+              root[i] = 0;
+              lstrcatA(root, "game");
+
+              WSADATA w;
+              WSAStartup(0x0202, &w);
+              SOCKET l = socket(AF_INET, SOCK_STREAM, 0);
+              struct sockaddr_in a;
+              ZeroMemory(&a, sizeof(a));
+              a.sin_family = AF_INET;
+              a.sin_port = htons(PORT);
+              a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+              if (bind(l, (struct sockaddr *)&a, sizeof(a)) == SOCKET_ERROR || listen(l, 64) == SOCKET_ERROR) {
+                  /* server already running (or port busy): just open the browser */
+                  ShellExecuteA(0, "open", URL, 0, 0, SW_SHOWNORMAL);
+                  return 0;
+              }
+              ShellExecuteA(0, "open", URL, 0, 0, SW_SHOWNORMAL);
+              lastActive = GetTickCount();
+              for (;;) {
+                  fd_set fs;
+                  struct timeval tv;
+                  FD_ZERO(&fs);
+                  FD_SET(l, &fs);
+                  tv.tv_sec = 30;
+                  tv.tv_usec = 0;
+                  int rc = select(0, &fs, 0, 0, &tv);
+                  if (rc > 0) {
+                      SOCKET c = accept(l, 0, 0);
+                      if (c != INVALID_SOCKET) {
+                          lastActive = GetTickCount();
+                          HANDLE t = CreateThread(0, 0, handle, (LPVOID)c, 0, 0);
+                          if (t) CloseHandle(t); else closesocket(c);
+                      }
+                  } else if ((GetTickCount() - lastActive) / 1000 > IDLE_EXIT_SECONDS) {
+                      break;
+                  }
+              }
+              return 0;
+          }
+          '@
+          Set-Content -Path launcher.c -Value $c -Encoding ascii
+          Set-Content -Path icon.rc -Value '1 ICON "icon.ico"' -Encoding ascii
+
+          windres icon.rc -O coff -o icon.o
+          gcc -Os -s -static -mwindows -ffunction-sections -fdata-sections -Wl,--gc-sections launcher.c icon.o -o "$env:ROOT/Beautiful-Wife-18.exe" -lws2_32 -lshell32
+          Write-Host "launcher size: $((Get-Item "$env:ROOT/Beautiful-Wife-18.exe").Length) bytes"
+
+      - name: Create ZIP (folder inside)
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force out | Out-Null
-          Copy-Item src-tauri/target/release/beautiful-wife.exe "out/Beautiful-Wife-18-8.0.1-Portable.exe"
-          Copy-Item src-tauri/target/release/bundle/nsis/*.exe out/
+          Compress-Archive -Path $env:ROOT -DestinationPath "out\$env:ROOT.zip" -Force
 
-      - name: Upload
+      - name: Upload ZIP
         uses: actions/upload-artifact@v4
         with:
-          name: Beautiful-Wife-18-Version-8.0.1-Small
-          path: out/*.exe
+          name: Beautiful-Wife-18-Version-8.0.1-Folder-Server
+          path: out/*.zip
           if-no-files-found: error
           

@@ -104,8 +104,8 @@ jobs:
       - name: Generate app icons from logo
         shell: pwsh
         run: |
-          if (-not (Test-Path icon.png)) { throw "icon.png not found in repo root" }
-          npx --yes @tauri-apps/cli icon icon.png -o src-tauri/icons
+          if (-not (Test-Path ic_launcher.png)) { throw "ic_launcher.png not found in repo root" }
+          npx --yes @tauri-apps/cli icon ic_launcher.png -o src-tauri/icons
 
       - name: Build small EXE
         shell: pwsh

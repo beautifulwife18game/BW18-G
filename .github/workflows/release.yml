@@ -1,10 +1,10 @@
-name: Build Beautiful Wife 8.0.1 Folder + Launcher with Local Server
+name: Build Beautiful Wife 8.0.1 (Windows, Mac, Linux)
 
 on:
   workflow_dispatch:
 
 env:
-  ROOT: Beautiful-Wife-18-Version-8.0.1
+  ROOT: Beautiful-Wife-18-Version-8.0.1-Windows
 
 jobs:
   build:
@@ -295,32 +295,49 @@ jobs:
           gcc -Os -s -static -mwindows -ffunction-sections -fdata-sections "-Wl,--gc-sections" launcher.c icon.o -o "$env:ROOT/Beautiful-Wife-18.exe" -lws2_32 -lshell32
           Write-Host "launcher size: $((Get-Item "$env:ROOT/Beautiful-Wife-18.exe").Length) bytes"
 
-      - name: Add Linux launcher
+      - name: Make Mac and Linux packages
         shell: pwsh
         run: |
+          $base = "Beautiful-Wife-18-Version-8.0.1"
+          foreach ($os in "Mac", "Linux") {
+            $dir = "$base-$os"
+            New-Item -ItemType Directory -Force $dir | Out-Null
+            Copy-Item "$env:ROOT/game" "$dir/game" -Recurse -Force
+            Copy-Item "$env:ROOT/VERSION.txt" $dir
+          }
+
           $sh = @'
           #!/bin/sh
-          # Beautiful Wife 18+ - Linux launcher (needs python3)
-          cd "$(dirname "$(readlink -f "$0")")" || exit 1
+          # Beautiful Wife 18+ - Linux / macOS launcher (needs python3)
+          D=$(cd "$(dirname "$0")" && pwd) || exit 1
+          cd "$D" || exit 1
           PORT=48123
           URL="http://127.0.0.1:$PORT/"
-          if ! command -v python3 >/dev/null 2>&1; then
-            echo "python3 is required. Install it (for example: sudo apt install python3) and run again."
-            exit 1
-          fi
-          open_browser() {
-            xdg-open "$URL" >/dev/null 2>&1 || echo "Open $URL in your browser"
+          open_url() {
+            if [ "$(uname)" = "Darwin" ]; then
+              open "$1" >/dev/null 2>&1 || echo "Open $1 in your browser"
+            else
+              xdg-open "$1" >/dev/null 2>&1 || echo "Open $1 in your browser"
+            fi
           }
+          if ! python3 -c "" >/dev/null 2>&1; then
+            echo "python3 was not found, opening the game without the local server."
+            echo "Audio/video may not work. Install python3 to fix this:"
+            echo "  macOS:  xcode-select --install   (or python.org)"
+            echo "  Linux:  sudo apt install python3"
+            open_url "file://$D/game/start.html"
+            exit 0
+          fi
           if python3 - "$PORT" <<'PY'
           import socket, sys
           s = socket.socket()
           sys.exit(0 if s.connect_ex(("127.0.0.1", int(sys.argv[1]))) == 0 else 1)
           PY
           then
-            open_browser
+            open_url "$URL"
             exit 0
           fi
-          (sleep 1; open_browser) &
+          (sleep 1; open_url "$URL") &
           echo "Beautiful Wife 18+ is running at $URL"
           echo "Close this window or press Ctrl+C to stop."
           exec python3 - "$PORT" <<'PY'
@@ -337,19 +354,76 @@ jobs:
               s.serve_forever()
           PY
           '@
-          $utf8 = New-Object System.Text.UTF8Encoding $false
-          [System.IO.File]::WriteAllText("$PWD/$env:ROOT/Beautiful-Wife-18.sh", $sh + "`n", $utf8)
+          $macReadme = @'
+          BEAUTIFUL WIFE 18+ VERSION 8.0.1 (MAC)
 
-      - name: Create ZIP (folder inside)
+          START
+            1. Open Terminal (press Cmd+Space, type Terminal, press Enter).
+            2. Type: cd   (with a space after it)
+            3. Drag this folder into the Terminal window and press Enter.
+            4. Type: sh Beautiful-Wife-18.command   and press Enter.
+
+          The game opens in your browser. Keep the Terminal window open while you play.
+          Close it (or press Ctrl+C) to stop the game server.
+
+          NOTES
+            - Needs python3. If Mac asks to install developer tools, accept.
+            - Use Chrome or Firefox. Safari may clear saved games after a week unused.
+            - Keep the game folder next to the launcher file.
+            - Back up saves: Settings > Your data > Export Save.
+          '@
+          $linuxReadme = @'
+          BEAUTIFUL WIFE 18+ VERSION 8.0.1 (LINUX)
+
+          START
+            Open a terminal in this folder and type: sh Beautiful-Wife-18.sh
+            (or run once: chmod +x Beautiful-Wife-18.sh   then   ./Beautiful-Wife-18.sh)
+
+          The game opens in your browser. Keep the terminal open while you play.
+          Close it (or press Ctrl+C) to stop the game server.
+
+          NOTES
+            - Needs python3 (sudo apt install python3).
+            - Keep the game folder next to the launcher file.
+            - Back up saves: Settings > Your data > Export Save.
+          '@
+          # GitHub's Windows runner turns line endings into CRLF; Mac/Linux scripts need LF
+          $sh = $sh -replace "`r", ""
+          $macReadme = $macReadme -replace "`r", ""
+          $linuxReadme = $linuxReadme -replace "`r", ""
+          $utf8 = New-Object System.Text.UTF8Encoding $false
+          [System.IO.File]::WriteAllText("$PWD/$base-Mac/Beautiful-Wife-18.command", $sh + "`n", $utf8)
+          [System.IO.File]::WriteAllText("$PWD/$base-Mac/READ-ME.txt", $macReadme + "`n", $utf8)
+          [System.IO.File]::WriteAllText("$PWD/$base-Linux/Beautiful-Wife-18.sh", $sh + "`n", $utf8)
+          [System.IO.File]::WriteAllText("$PWD/$base-Linux/READ-ME.txt", $linuxReadme + "`n", $utf8)
+
+      - name: Create ZIPs
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force out | Out-Null
-          Compress-Archive -Path $env:ROOT -DestinationPath "out\$env:ROOT.zip" -Force
+          $base = "Beautiful-Wife-18-Version-8.0.1"
+          foreach ($os in "Windows", "Mac", "Linux") {
+            Compress-Archive -Path "$base-$os" -DestinationPath "out\$base-$os.zip" -Force
+          }
 
-      - name: Upload ZIP
+      - name: Upload Windows ZIP
         uses: actions/upload-artifact@v4
         with:
-          name: Beautiful-Wife-18-Version-8.0.1-Folder-Server
-          path: out/*.zip
+          name: Beautiful-Wife-18-Version-8.0.1-Windows
+          path: out/Beautiful-Wife-18-Version-8.0.1-Windows.zip
+          if-no-files-found: error
+
+      - name: Upload Mac ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: Beautiful-Wife-18-Version-8.0.1-Mac
+          path: out/Beautiful-Wife-18-Version-8.0.1-Mac.zip
+          if-no-files-found: error
+
+      - name: Upload Linux ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: Beautiful-Wife-18-Version-8.0.1-Linux
+          path: out/Beautiful-Wife-18-Version-8.0.1-Linux.zip
           if-no-files-found: error
           
